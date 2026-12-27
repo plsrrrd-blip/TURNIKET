@@ -42,17 +42,18 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
         <div id="status" class="status info" aria-live="polite">
           <div class="symbol" id="symbol">▦</div>
           <h2 id="message">Ожидание сканирования</h2>
-          <p id="detail">Отсканируйте служебный код Admin, чтобы начать проверку браслета.</p>
+          <p id="detail">Откройте смену командой Open, затем сканируйте карту для прохода.</p>
         </div>
         <form class="scanrow" id="scanForm">
           <input id="scanInput" autocomplete="off" autofocus placeholder="Наведите сканер или введите код…" aria-label="Поле сканирования">
           <button type="submit">СКАНИРОВАТЬ</button>
         </form>
-        <div class="hint">Сканер должен передавать данные как клавиатура и завершать ввод клавишей Enter.</div>
+        <div class="hint">Подходит любой QR- или штрихкод: сканер должен передавать его содержимое как текст и завершать ввод клавишей Enter. Для голосовых сообщений включите озвучку и разрешите звук в браузере.</div>
         <div class="actions">
           <button class="success" id="openBtn">OPEN · Открыть смену</button>
           <button class="danger" id="closeBtn">CLOSE · Закрыть смену</button>
-          <button class="secondary" id="soundBtn">Звук: включён</button>
+          <button class="secondary" id="soundBtn">Сигнал: включён</button>
+          <button class="secondary" id="voiceBtn">Озвучка: включена</button>
         </div>
       </section>
 
@@ -78,21 +79,21 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
       <section class="panel section">
         <h3>Служебные команды</h3>
         <div class="codebox">
-          <div><b>Admin</b><span>Разрешить следующий браслет к проверке</span></div>
+          <div><b>Admin</b><span>Начать регистрацию следующей карты</span></div>
           <div><b>Open</b><span>Открыть смену</span></div>
           <div><b>Close</b><span>Закрыть смену</span></div>
         </div>
-        <p class="small">После Admin нужно отсканировать один браслет. Для каждого следующего человека снова сканируйте Admin.</p>
+        <p class="small">Регистрация: Admin → любой QR/штрихкод карты → число токенов. Затем можно ввести имя для голосового приветствия. Команды Admin, Open и Close зарезервированы.</p>
       </section>
       <section class="panel section">
         <h3>Локальная база браслетов</h3>
-        <p class="small">Список зарегистрированных браслетов и остаток токенов. Формат строки: полный_код;количество.</p>
+        <p class="small">Список зарегистрированных идентификаторов и остаток токенов. Можно использовать любой QR-код или штрихкод, который сканер передаёт как текст.</p>
         <textarea id="allowlist" style="width:100%;min-height:140px;background:#0b1325;color:#eaf0ff;border:1px solid #344565;border-radius:10px;padding:12px;font:13px/1.5 ui-monospace,monospace" spellcheck="false"></textarea>
         <div class="actions">
           <button id="saveListBtn">Сохранить базу</button>
           <button class="secondary" id="sampleBtn">Пример</button>
         </div>
-        <p class="small">Формат: Фамилия-Имя-Отчество-123456;10. Регистрация сканером: Admin → браслет → число токенов.</p>
+        <p class="small">Формат строки: код|токены|имя для озвучки. При регистрации имя можно указать во всплывающем окне. Содержимое QR/штрихкода не обязано иметь специальный формат.</p>
       </section>
     </aside>
   </div>
@@ -109,15 +110,23 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
   ];
   let allowed = load('tu_allowed', SAMPLE);
   let tokens = load('tu_tokens', Object.fromEntries(SAMPLE.map(code => [code, 5])));
+  let cardNames = load('tu_names', {});
   let entries = load('tu_entries', []);
   let isOpen = load('tu_open', false);
   let registrationStage = 'idle';
   let pendingCard = '';
   let soundOn = true;
+  let voiceOn = true;
   let audioCtx = null;
 
   function load(key, fallback){try{const v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v)}catch{return fallback}}
-  function save(){localStorage.setItem('tu_allowed',JSON.stringify(allowed));localStorage.setItem('tu_tokens',JSON.stringify(tokens));localStorage.setItem('tu_entries',JSON.stringify(entries));localStorage.setItem('tu_open',JSON.stringify(isOpen))}
+  function save(){
+    localStorage.setItem('tu_allowed',JSON.stringify(allowed));
+    localStorage.setItem('tu_tokens',JSON.stringify(tokens));
+    localStorage.setItem('tu_names',JSON.stringify(cardNames));
+    localStorage.setItem('tu_entries',JSON.stringify(entries));
+    localStorage.setItem('tu_open',JSON.stringify(isOpen));
+  }
   function beep(kind){
     if(!soundOn)return;
     try{
@@ -156,11 +165,13 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
       });
       $('logBody').appendChild(tr);
     });
-    $('allowlist').value=allowed.join('\n');
+    $('allowlist').value=allowed.map(code=>code+'|'+(Number(tokens[code])||0)+'|'+(cardNames[code]||'')).join('\n');
   }
   function setGate(open){
     isOpen=open;registrationStage='idle';pendingCard='';save();update();beep('info');
-    show('info',open?'Турникет открыт':'Турникет закрыт',open?'Смена открыта. Для проверки человека отсканируйте Admin.':'Смена закрыта. Новые проходы не принимаются.');
+    const line=open?'Турникет открыт':'Турникет закрыт';
+    show('info',line,open?'Смена открыта. Сканируйте карту для прохода или Admin для регистрации.':'Смена закрыта. Новые проходы не принимаются.');
+    announce(line);
   }
   function addEntry(code,name,ok,remaining){
     entries.push({time:new Date().toLocaleString('ru-RU'),code,name,allowed:ok,remaining});
@@ -168,9 +179,20 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
     save();update();
   }
   function cardInfo(code){
-    const match=code.match(/^(.+)-(\d{6})$/);
-    const valid=!!match && match[1].split('-').length>=3 && match[1].split('-').every(x=>x.trim().length>0);
-    return {valid,name:valid?match[1].replaceAll('-',' '):'Неизвестный браслет'};
+    // Любая непустая строка от сканера — идентификатор карты.
+    // Admin/Open/Close зарезервированы как служебные команды.
+    return {valid:!!code && !['Admin','Open','Close'].includes(code),name:cardNames[code] || 'Гость'};
+  }
+  function announce(message){
+    if(!voiceOn || !('speechSynthesis' in window)) return;
+    try{
+      window.speechSynthesis.cancel();
+      const utterance=new SpeechSynthesisUtterance(message);
+      utterance.lang='ru-RU';
+      utterance.rate=0.96;
+      utterance.pitch=1;
+      window.speechSynthesis.speak(utterance);
+    }catch(e){}
   }
   function process(raw){
     const code=raw.trim();
@@ -179,72 +201,98 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
     if(code==='Close'){setGate(false);return}
     if(code==='Admin'){
       registrationStage='card';pendingCard='';
-      show('info','Режим регистрации','Отсканируйте браслет, которому нужно начислить токены.');
+      show('info','Режим регистрации','Отсканируйте любой QR-код или штрихкод браслета.');
+      announce('Режим регистрации. Отсканируйте карту.');
       beep('info');return;
     }
+
     if(registrationStage==='card'){
-      const info=cardInfo(code);
-      if(!info.valid){
+      if(!code || ['Admin','Open','Close'].includes(code)){
         registrationStage='idle';pendingCard='';
-        show('bad','Неверный код карты','Ожидался браслет формата Фамилия-Имя-Отчество-123456.');
+        show('bad','Не удалось считать карту','Отсканируйте непустой код карты. Команды управления нельзя использовать как идентификатор.');
+        announce('Ошибка. Не удалось считать карту.');
         beep('bad');return;
       }
       pendingCard=code;registrationStage='quantity';
-      show('info','Карта считана: '+info.name,'Теперь отсканируйте штрихкод с количеством токенов (например, 10).');
+      show('info','Карта считана','Теперь отсканируйте количество токенов, например 10.');
+      announce('Карта считана. Отсканируйте количество проходов.');
       beep('info');return;
     }
+
     if(registrationStage==='quantity'){
       if(!/^\d+$/.test(code) || Number(code)<1 || Number(code)>100000){
-        show('bad','Неверное количество','Отсканируйте целое число от 1 до 100000. Карта пока не изменена.');
+        show('bad','Неверное количество','Отсканируйте целое число от 1 до 100000. Карта пока не зарегистрирована.');
+        announce('Неверное количество токенов. Повторите ввод.');
         beep('bad');return;
       }
-      const amount=Number(code), info=cardInfo(pendingCard);
+      const amount=Number(code);
+      const enteredName=window.prompt('Имя для голосового приветствия (можно оставить пустым):','');
       if(!allowed.includes(pendingCard))allowed.push(pendingCard);
       tokens[pendingCard]=amount;
+      if(enteredName && enteredName.trim()) cardNames[pendingCard]=enteredName.trim();
+      else if(!(pendingCard in cardNames)) cardNames[pendingCard]='';
+      const displayName=cardNames[pendingCard] || 'Карта';
       registrationStage='idle';pendingCard='';
       save();update();
-      show('good','Карта зарегистрирована',info.name+' · начислено токенов: '+amount);
+      show('good','Карта зарегистрирована',displayName+' · начислено токенов: '+amount);
+      announce('Карта зарегистрирована. Начислено '+amount+' токенов.');
       beep('good');return;
     }
+
     const info=cardInfo(code);
     if(!info.valid || !allowed.includes(code)){
       show('bad','Ваша карта не состоит в разрешённом списке','Зарегистрируйте вашу карту на кассе.');
-      if(info.valid)addEntry(code,info.name,false,0);
+      addEntry(code,'Неизвестная карта',false,0);
+      announce('Ваша карта не состоит в разрешённом списке. Зарегистрируйте вашу карту на кассе.');
       beep('bad');return;
     }
+    const displayName=cardNames[code] || 'Гость';
     if(!isOpen){
       show('bad','Турникет закрыт','Смена закрыта. Проход временно невозможен.');
-      addEntry(code,info.name,false,Number(tokens[code])||0);beep('bad');return;
+      addEntry(code,displayName,false,Number(tokens[code])||0);
+      announce('Турникет закрыт.');
+      beep('bad');return;
     }
     const balance=Number(tokens[code])||0;
     if(balance<=0){
       show('bad','В доступе отказано','Вы зарегистрированы, но ваши токены закончились. Пополните токены на кассе.');
-      addEntry(code,info.name,false,0);beep('bad');return;
+      addEntry(code,displayName,false,0);
+      announce('В доступе отказано. Вы зарегистрированы, но ваши токены закончились. Пополните токены на кассе.');
+      beep('bad');return;
     }
     tokens[code]=balance-1;
-    addEntry(code,info.name,true,tokens[code]);
-    show('good','Добро пожаловать, '+info.name.split(' ')[0]+'!','Проход разрешён. Осталось токенов: '+tokens[code]+'.');
+    addEntry(code,displayName,true,tokens[code]);
+    const greeting=displayName==='Гость'?'Добро пожаловать.':'Добро пожаловать, '+displayName+'.';
+    show('good',greeting,'Проход разрешён. Осталось токенов: '+tokens[code]+'.');
+    announce(greeting+' Осталось токенов: '+tokens[code]+'.');
     beep('good');
   }
   $('scanForm').addEventListener('submit',e=>{e.preventDefault();process($('scanInput').value);$('scanInput').value='';$('scanInput').focus()});
   $('openBtn').onclick=()=>setGate(true);
   $('closeBtn').onclick=()=>setGate(false);
-  $('soundBtn').onclick=()=>{soundOn=!soundOn;$('soundBtn').textContent='Звук: '+(soundOn?'включён':'выключен');if(soundOn)beep('info')};
+  $('soundBtn').onclick=()=>{soundOn=!soundOn;$('soundBtn').textContent='Сигнал: '+(soundOn?'включён':'выключен');if(soundOn)beep('info')};
+  $('voiceBtn').onclick=()=>{
+    voiceOn=!voiceOn;
+    $('voiceBtn').textContent='Озвучка: '+(voiceOn?'включена':'выключена');
+    if(voiceOn)announce('Голосовое сопровождение включено.');
+    else if('speechSynthesis' in window)window.speechSynthesis.cancel();
+  };
   $('saveListBtn').onclick=()=>{
-    const rows=$('allowlist').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-    const nextAllowed=[], nextTokens={};
+    const rows=$('allowlist').value.split(/\r?\n/).filter(x=>x.trim());
+    const nextAllowed=[], nextTokens={}, nextNames={};
     for(const row of rows){
-      const parts=row.split(';'), card=parts[0].trim(), amount=parts.length>1?Number(parts[1].trim()):0;
-      if(!card)continue;
-      if(!cardInfo(card).valid){show('bad','Ошибка базы','Проверьте формат карты: Фамилия-Имя-Отчество-123456;10');beep('bad');return}
+      const parts=row.split('|'), card=parts[0], amount=parts.length>1?Number(parts[1]):0, label=parts.slice(2).join('|').trim();
+      if(!card){show('bad','Ошибка базы','Пустой идентификатор карты.');beep('bad');return}
+      if(['Admin','Open','Close'].includes(card)){show('bad','Ошибка базы','Admin, Open и Close зарезервированы для команд.');beep('bad');return}
       if(!Number.isInteger(amount)||amount<0||amount>100000){show('bad','Ошибка базы','Количество токенов должно быть целым числом от 0 до 100000.');beep('bad');return}
       if(!nextAllowed.includes(card))nextAllowed.push(card);
       nextTokens[card]=amount;
+      if(label)nextNames[card]=label;
     }
-    allowed=nextAllowed;tokens=nextTokens;
-    save();update();show('info','База сохранена','Зарегистрировано карт: '+allowed.length);beep('info');
+    allowed=nextAllowed;tokens=nextTokens;cardNames=nextNames;
+    save();update();show('info','База сохранена','Зарегистрировано карт: '+allowed.length);announce('База карт сохранена.');beep('info');
   };
-  $('sampleBtn').onclick=()=>{$('allowlist').value=SAMPLE.join('\n')};
+  $('sampleBtn').onclick=()=>{$('allowlist').value=SAMPLE.map((code,i)=>code+'|5|'+['Иван Иванов','Пётр Петров','Анна Сидорова'][i]).join('\n')};
   $('exportBtn').onclick=()=>{
     const rows=[['Время','Код','ФИО','Результат','Остаток токенов'],...entries.map(x=>[x.time,x.code,x.name,x.allowed?'Допущен':'Отказ',x.remaining??''])];
     const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(';')).join('\r\n');
@@ -252,7 +300,7 @@ button{border:0;border-radius:12px;padding:13px 16px;font-weight:750;cursor:poin
   };
   document.addEventListener('click',()=>{$('scanInput').focus()});
   update();
-  show('info',isOpen?'Смена открыта':'Ожидание сканирования',isOpen?'Сканируйте браслет для прохода. Регистрация: Admin → браслет → количество токенов.':'Для начала смены отсканируйте Open. Регистрация доступна через Admin.');
+  show('info',isOpen?'Смена открыта':'Ожидание сканирования',isOpen?'Сканируйте карту для прохода. Регистрация: Admin → карта → количество токенов.':'Для начала смены отсканируйте Open. Регистрация доступна через Admin.');
 })();
 </script>
 </body>
